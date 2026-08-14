@@ -67,12 +67,13 @@ ml_models = {}
 
 
 # ============================================================
-# Load model once when FastAPI starts
+# Load model only when it is actually needed
 # ============================================================
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Load ML model from a Hugging Face repo ID or a local path.
+def load_ml_model():
+    if "tokenizer" in ml_models and "model" in ml_models:
+        return
+
     print(f"Loading model from: {MODEL_PATH}")
     print(f"Using device: {DEVICE}")
 
@@ -91,7 +92,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         print(f"Warning: could not load model from {MODEL_PATH}: {exc}")
         print("Starting app in keyword fallback mode.")
+        raise
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     # Create database tables in Supabase PostgreSQL.
     try:
         Base.metadata.create_all(bind=engine)
@@ -195,6 +200,15 @@ def predict(request: PredictionRequest):
             status_code=400,
             detail="Text cannot be empty.",
         )
+
+    if "tokenizer" not in ml_models or "model" not in ml_models:
+        try:
+            load_ml_model()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Model is not available right now: {exc}",
+            ) from exc
 
     tokenizer = ml_models["tokenizer"]
     model = ml_models["model"]
